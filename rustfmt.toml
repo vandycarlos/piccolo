@@ -1,0 +1,29 @@
+edition = "2024"
+style_edition = "2024"
+max_width = 100
+hard_tabs = false
+tab_spaces = 2
+merge_derives = false
+newline_style = "Unix"
+use_try_shorthand = true
+use_small_heuristics = 'Max'
+use_field_init_shorthand = true
+match_block_trailing_comma = true
+reorder_modules = true
+
+#### +nightly only features
+error_on_unformatted = false
+format_macro_bodies = true
+imports_layout = "HorizontalVertical"
+hex_literal_case = "Upper"
+imports_granularity = "Crate"
+condense_wildcard_suffixes = true
+group_imports = "StdExternalCrate"
+comment_width = 120
+wrap_comments = true
+format_strings = true
+normalize_comments = true
+format_code_in_doc_comments = true
+normalize_doc_attributes = true
+format_macro_matchers = true
+reorder_impl_items = true

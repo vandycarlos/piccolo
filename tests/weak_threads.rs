@@ -2,13 +2,13 @@ use piccolo::{Closure, Executor, ExternError, Lua};
 
 #[test]
 fn weak_threads_close() -> Result<(), ExternError> {
-    let mut lua = Lua::core();
+  let mut lua = Lua::core();
 
-    let executor = lua.try_enter(|ctx| {
-        let closure = Closure::load(
-            ctx,
-            None,
-            &br#"
+  let executor = lua.try_enter(|ctx| {
+    let closure = Closure::load(
+      ctx,
+      None,
+      &br#"
                 closure = nil
 
                 local co = coroutine.create(function()
@@ -21,33 +21,33 @@ fn weak_threads_close() -> Result<(), ExternError> {
 
                 _, closure = coroutine.resume(co)
             "#[..],
-        )?;
+    )?;
 
-        Ok(ctx.stash(Executor::start(ctx, closure.into(), ())))
+    Ok(ctx.stash(Executor::start(ctx, closure.into(), ())))
+  })?;
+  lua.execute::<()>(&executor)?;
+
+  for i in 1..4 {
+    lua.gc_collect();
+    let executor = lua.try_enter(|ctx| {
+      let closure = Closure::load(ctx, None, format!("assert(closure() == {i})").as_bytes())?;
+      Ok(ctx.stash(Executor::start(ctx, closure.into(), ())))
     })?;
     lua.execute::<()>(&executor)?;
+  }
 
-    for i in 1..4 {
-        lua.gc_collect();
-        let executor = lua.try_enter(|ctx| {
-            let closure = Closure::load(ctx, None, format!("assert(closure() == {i})").as_bytes())?;
-            Ok(ctx.stash(Executor::start(ctx, closure.into(), ())))
-        })?;
-        lua.execute::<()>(&executor)?;
-    }
-
-    Ok(())
+  Ok(())
 }
 
 #[test]
 fn live_upvalues_not_dead() -> Result<(), ExternError> {
-    let mut lua = Lua::core();
+  let mut lua = Lua::core();
 
-    let executor = lua.try_enter(|ctx| {
-        let closure = Closure::load(
-            ctx,
-            None,
-            &br#"
+  let executor = lua.try_enter(|ctx| {
+    let closure = Closure::load(
+      ctx,
+      None,
+      &br#"
                 local co = coroutine.create(function()
                     local thread = coroutine.create(function()
                         local i = 1
@@ -64,20 +64,20 @@ fn live_upvalues_not_dead() -> Result<(), ExternError> {
 
                 _, go = coroutine.resume(co)
             "#[..],
-        )?;
+    )?;
 
-        Ok(ctx.stash(Executor::start(ctx, closure.into(), ())))
+    Ok(ctx.stash(Executor::start(ctx, closure.into(), ())))
+  })?;
+  lua.execute::<()>(&executor)?;
+
+  for i in 1..4 {
+    lua.gc_collect();
+    let executor = lua.try_enter(|ctx| {
+      let closure = Closure::load(ctx, None, format!("assert(go() == {i})").as_bytes())?;
+      Ok(ctx.stash(Executor::start(ctx, closure.into(), ())))
     })?;
     lua.execute::<()>(&executor)?;
+  }
 
-    for i in 1..4 {
-        lua.gc_collect();
-        let executor = lua.try_enter(|ctx| {
-            let closure = Closure::load(ctx, None, format!("assert(go() == {i})").as_bytes())?;
-            Ok(ctx.stash(Executor::start(ctx, closure.into(), ())))
-        })?;
-        lua.execute::<()>(&executor)?;
-    }
-
-    Ok(())
+  Ok(())
 }

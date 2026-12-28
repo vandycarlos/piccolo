@@ -1,20 +1,30 @@
 use std::{
-    cell::Cell,
-    future::{Future, poll_fn},
-    marker::PhantomData,
-    mem,
-    pin::Pin,
-    ptr,
-    rc::Rc,
-    task::{self, Poll, RawWaker, RawWakerVTable, Waker},
+  cell::Cell,
+  future::{Future, poll_fn},
+  marker::PhantomData,
+  mem,
+  pin::Pin,
+  ptr,
+  rc::Rc,
+  task::{self, Poll, RawWaker, RawWakerVTable, Waker},
 };
 
 use gc_arena::{Collect, DynamicRootSet, Mutation};
 
 use crate::{
-    BoxSequence, Context, Error, Execution, Function, Sequence, SequencePoll, Stack, StashedError,
-    StashedFunction, StashedThread, Thread,
-    stash::{Fetchable, Stashable},
+  BoxSequence,
+  Context,
+  Error,
+  Execution,
+  Function,
+  Sequence,
+  SequencePoll,
+  Stack,
+  StashedError,
+  StashedFunction,
+  StashedThread,
+  Thread,
+  stash::{Fetchable, Stashable},
 };
 
 /// Create a [`Sequence`] impl from a [`Future`] that can suspend, call Lua functions, yield to Lua,
@@ -59,43 +69,36 @@ use crate::{
 /// `AsyncSequence` directly from the provided create function or from storing the `AsyncSequence`
 /// somewhere else will result in a panic.
 pub fn async_sequence<'gc, F>(
-    mc: &Mutation<'gc>,
-    create: impl FnOnce(Locals<'gc, '_>, AsyncSequence) -> F,
+  mc: &Mutation<'gc>,
+  create: impl FnOnce(Locals<'gc, '_>, AsyncSequence) -> F,
 ) -> BoxSequence<'gc>
 where
-    F: Future<Output = Result<SequenceReturn, StashedError>> + 'static,
+  F: Future<Output = Result<SequenceReturn, StashedError>> + 'static,
 {
-    // NOTE: Unfortunately, we can't get away with a simple raw pointer to `SharedSlot` in the
-    // `AsyncSequence` object here. The reason for this is that the lifetime of `AsyncSequence` is
-    // not ACTUALLY bound to the returned `BoxSequence`; there is no way in today's Rust to properly
-    // make `AsyncSequence` non-'static and bind this non-'static lifetime to the returned future
-    // without requiring that the returned future be boxed, which results in double boxing in the
-    // outer `BoxSequence`.
-    //
-    // Rust may change in the future to allow for a workable lifetime on `AsyncSequence` to prevent
-    // this. This should allow soundly giving the `AsyncSequence` object a bare pointer to the
-    // internals of its `BoxSequence` parent.
-    //
-    // NOTE: We are not bothering to mark the `Rc` allocation here in the GC metrics. Since
-    // `DynamicRootSet` and `SequenceImpl` are always non-zero size, creating an async sequence
-    // always marks some external allocation anyway, so this is just a small inaccuracy rather
-    // than a potential way for Lua to allocate an arbitrary amount of un-marked memory.
-    //
-    // This will be much easier to handle properly when `allocator_api` is stable.
-    let shared = Rc::new(SharedSlot::new());
+  // NOTE: Unfortunately, we can't get away with a simple raw pointer to `SharedSlot` in the
+  // `AsyncSequence` object here. The reason for this is that the lifetime of `AsyncSequence` is
+  // not ACTUALLY bound to the returned `BoxSequence`; there is no way in today's Rust to properly
+  // make `AsyncSequence` non-'static and bind this non-'static lifetime to the returned future
+  // without requiring that the returned future be boxed, which results in double boxing in the
+  // outer `BoxSequence`.
+  //
+  // Rust may change in the future to allow for a workable lifetime on `AsyncSequence` to prevent
+  // this. This should allow soundly giving the `AsyncSequence` object a bare pointer to the
+  // internals of its `BoxSequence` parent.
+  //
+  // NOTE: We are not bothering to mark the `Rc` allocation here in the GC metrics. Since
+  // `DynamicRootSet` and `SequenceImpl` are always non-zero size, creating an async sequence
+  // always marks some external allocation anyway, so this is just a small inaccuracy rather
+  // than a potential way for Lua to allocate an arbitrary amount of un-marked memory.
+  //
+  // This will be much easier to handle properly when `allocator_api` is stable.
+  let shared = Rc::new(SharedSlot::new());
 
-    let roots = DynamicRootSet::new(mc);
+  let roots = DynamicRootSet::new(mc);
 
-    let fut = create(
-        Locals {
-            roots,
-            _marker: PhantomData,
-        },
-        AsyncSequence {
-            shared: shared.clone(),
-        },
-    );
-    BoxSequence::new(mc, SequenceImpl { shared, roots, fut })
+  let fut =
+    create(Locals { roots, _marker: PhantomData }, AsyncSequence { shared: shared.clone() });
+  BoxSequence::new(mc, SequenceImpl { shared, roots, fut })
 }
 
 /// Return type for futures that are driving an async sequence.
@@ -104,14 +107,14 @@ where
 /// variants of [`SequencePoll`], so check those for more information on precisely what these
 /// actions mean.
 pub enum SequenceReturn {
-    /// Sequence finished, all of the values in the stack will be returned to the caller.
-    Return,
-    /// Call the given function with the values in the stack as arguments.
-    Call(StashedFunction),
-    /// Yield the values in the stack.
-    Yield(Option<StashedThread>),
-    /// Resume the given thread with the values in the stack as arguments.
-    Resume(StashedThread),
+  /// Sequence finished, all of the values in the stack will be returned to the caller.
+  Return,
+  /// Call the given function with the values in the stack as arguments.
+  Call(StashedFunction),
+  /// Yield the values in the stack.
+  Yield(Option<StashedThread>),
+  /// Resume the given thread with the values in the stack as arguments.
+  Resume(StashedThread),
 }
 
 /// The held state for a `Sequence` being driven by a Rust async block.
@@ -120,146 +123,127 @@ pub enum SequenceReturn {
 /// to return a non-tail [`SequencePoll`] value, triggering the appropriate action. If this action
 /// results in an error, the async method will return the [`Error`] provided to [`Sequence::error`].
 pub struct AsyncSequence {
-    shared: Rc<SharedSlot>,
+  shared: Rc<SharedSlot>,
 }
 
 impl AsyncSequence {
-    /// Enter the garbage collector context within an async sequence.
-    ///
-    /// Unfortunately, today's Rust does not provide any way for generator (async block) state
-    /// machines to possibly implement [`gc_arena::Collect`]. Therefore, we must ensure that garbage
-    /// collected values **cannot** be directly stored by the enclosing async block. We guard all
-    /// access to the garbage collector context to prevent this from happening, similar to the
-    /// interface we use from the outside of the `Lua` context (like `Lua::enter`).
-    pub fn enter<F, R>(&mut self, f: F) -> R
-    where
-        F: for<'gc> FnOnce(Context<'gc>, Locals<'gc, '_>, Execution<'gc, '_>, Stack<'gc, '_>) -> R,
-    {
-        self.shared.visit(move |shared| {
-            f(
-                shared.ctx,
-                Locals {
-                    roots: shared.roots,
-                    _marker: PhantomData,
-                },
-                shared.exec.reborrow(),
-                shared.stack.reborrow(),
-            )
-        })
-    }
+  /// Enter the garbage collector context within an async sequence.
+  ///
+  /// Unfortunately, today's Rust does not provide any way for generator (async block) state
+  /// machines to possibly implement [`gc_arena::Collect`]. Therefore, we must ensure that garbage
+  /// collected values **cannot** be directly stored by the enclosing async block. We guard all
+  /// access to the garbage collector context to prevent this from happening, similar to the
+  /// interface we use from the outside of the `Lua` context (like `Lua::enter`).
+  pub fn enter<F, R>(&mut self, f: F) -> R
+  where
+    F: for<'gc> FnOnce(Context<'gc>, Locals<'gc, '_>, Execution<'gc, '_>, Stack<'gc, '_>) -> R,
+  {
+    self.shared.visit(move |shared| {
+      f(
+        shared.ctx,
+        Locals { roots: shared.roots, _marker: PhantomData },
+        shared.exec.reborrow(),
+        shared.stack.reborrow(),
+      )
+    })
+  }
 
-    /// A version of [`AsyncSequence::enter`] which supports failure, and automatically stashes the
-    /// returned error in this sequence's [`Locals`] instance.
-    pub fn try_enter<F, R>(&mut self, f: F) -> Result<R, StashedError>
-    where
-        F: for<'gc> FnOnce(
-            Context<'gc>,
-            Locals<'gc, '_>,
-            Execution<'gc, '_>,
-            Stack<'gc, '_>,
-        ) -> Result<R, Error<'gc>>,
-    {
-        self.shared.visit(move |shared| {
-            f(
-                shared.ctx,
-                Locals {
-                    roots: shared.roots,
-                    _marker: PhantomData,
-                },
-                shared.exec.reborrow(),
-                shared.stack.reborrow(),
-            )
-            .map_err(|e| e.stash(&shared.ctx, shared.roots))
-        })
-    }
+  /// A version of [`AsyncSequence::enter`] which supports failure, and automatically stashes the
+  /// returned error in this sequence's [`Locals`] instance.
+  pub fn try_enter<F, R>(&mut self, f: F) -> Result<R, StashedError>
+  where
+    F: for<'gc> FnOnce(
+      Context<'gc>,
+      Locals<'gc, '_>,
+      Execution<'gc, '_>,
+      Stack<'gc, '_>,
+    ) -> Result<R, Error<'gc>>,
+  {
+    self.shared.visit(move |shared| {
+      f(
+        shared.ctx,
+        Locals { roots: shared.roots, _marker: PhantomData },
+        shared.exec.reborrow(),
+        shared.stack.reborrow(),
+      )
+      .map_err(|e| e.stash(&shared.ctx, shared.roots))
+    })
+  }
 
-    /// Return [`SequencePoll::Pending`] to the code driving the `Sequence`.
-    ///
-    /// In normal use, this will return control to the calling `Executor` and potentially the
-    /// calling Rust code.
-    ///
-    /// This usually also allows garbage collection to take place, (depending on how the `Executor`
-    /// is being driven).
-    pub async fn pending(&mut self) {
-        self.shared.visit(move |shared| {
-            shared.set_next_op(SequenceOp::Pending);
-        });
-        wait_once().await;
-        self.shared.visit(move |shared| {
-            assert!(
-                shared.error.is_none(),
-                "SequencePoll::Pending cannot be followed by an error"
-            );
-        });
-    }
+  /// Return [`SequencePoll::Pending`] to the code driving the `Sequence`.
+  ///
+  /// In normal use, this will return control to the calling `Executor` and potentially the
+  /// calling Rust code.
+  ///
+  /// This usually also allows garbage collection to take place, (depending on how the `Executor`
+  /// is being driven).
+  pub async fn pending(&mut self) {
+    self.shared.visit(move |shared| {
+      shared.set_next_op(SequenceOp::Pending);
+    });
+    wait_once().await;
+    self.shared.visit(move |shared| {
+      assert!(shared.error.is_none(), "SequencePoll::Pending cannot be followed by an error");
+    });
+  }
 
-    /// Call the given Lua function with arguments / returns starting at `bottom` in the Stack.
-    pub async fn call(
-        &mut self,
-        func: &StashedFunction,
-        bottom: usize,
-    ) -> Result<(), StashedError> {
-        self.shared.visit(move |shared| {
-            shared.set_next_op(SequenceOp::Call {
-                function: func.fetch(shared.roots),
-                bottom,
-            });
-        });
-        wait_once().await;
-        self.shared.visit(move |shared| {
-            if let Some(err) = shared.error.take() {
-                Err(err.stash(&shared.ctx, shared.roots))
-            } else {
-                Ok(())
-            }
-        })
-    }
+  /// Call the given Lua function with arguments / returns starting at `bottom` in the Stack.
+  pub async fn call(&mut self, func: &StashedFunction, bottom: usize) -> Result<(), StashedError> {
+    self.shared.visit(move |shared| {
+      shared.set_next_op(SequenceOp::Call { function: func.fetch(shared.roots), bottom });
+    });
+    wait_once().await;
+    self.shared.visit(move |shared| {
+      if let Some(err) = shared.error.take() {
+        Err(err.stash(&shared.ctx, shared.roots))
+      } else {
+        Ok(())
+      }
+    })
+  }
 
-    /// Yield to the calling code (or to `to_thread`) values starting at `bottom` in the stack. When
-    /// this `Sequence` is resumed, resume arguments will be placed at `bottom` in the stack.
-    pub async fn _yield(
-        &mut self,
-        to_thread: Option<&StashedThread>,
-        bottom: usize,
-    ) -> Result<(), StashedError> {
-        self.shared.visit(move |shared| {
-            shared.set_next_op(SequenceOp::Yield {
-                to_thread: to_thread.map(|t| t.fetch(shared.roots)),
-                bottom,
-            });
-        });
-        wait_once().await;
-        self.shared.visit(move |shared| {
-            if let Some(err) = shared.error.take() {
-                Err(err.stash(&shared.ctx, shared.roots))
-            } else {
-                Ok(())
-            }
-        })
-    }
+  /// Yield to the calling code (or to `to_thread`) values starting at `bottom` in the stack. When
+  /// this `Sequence` is resumed, resume arguments will be placed at `bottom` in the stack.
+  pub async fn _yield(
+    &mut self,
+    to_thread: Option<&StashedThread>,
+    bottom: usize,
+  ) -> Result<(), StashedError> {
+    self.shared.visit(move |shared| {
+      shared.set_next_op(SequenceOp::Yield {
+        to_thread: to_thread.map(|t| t.fetch(shared.roots)),
+        bottom,
+      });
+    });
+    wait_once().await;
+    self.shared.visit(move |shared| {
+      if let Some(err) = shared.error.take() {
+        Err(err.stash(&shared.ctx, shared.roots))
+      } else {
+        Ok(())
+      }
+    })
+  }
 
-    /// Resume `thread` with arguments starting at `bottom` in the stack. When the thread completes,
-    /// return values will be placed at `bottom` in the stack.
-    pub async fn resume(
-        &mut self,
-        thread: &StashedThread,
-        bottom: usize,
-    ) -> Result<(), StashedError> {
-        self.shared.visit(move |shared| {
-            shared.set_next_op(SequenceOp::Resume {
-                thread: thread.fetch(shared.roots),
-                bottom,
-            });
-        });
-        wait_once().await;
-        self.shared.visit(move |shared| {
-            if let Some(err) = shared.error.take() {
-                Err(err.stash(&shared.ctx, shared.roots))
-            } else {
-                Ok(())
-            }
-        })
-    }
+  /// Resume `thread` with arguments starting at `bottom` in the stack. When the thread completes,
+  /// return values will be placed at `bottom` in the stack.
+  pub async fn resume(
+    &mut self,
+    thread: &StashedThread,
+    bottom: usize,
+  ) -> Result<(), StashedError> {
+    self.shared.visit(move |shared| {
+      shared.set_next_op(SequenceOp::Resume { thread: thread.fetch(shared.roots), bottom });
+    });
+    wait_once().await;
+    self.shared.visit(move |shared| {
+      if let Some(err) = shared.error.take() {
+        Err(err.stash(&shared.ctx, shared.roots))
+      } else {
+        Ok(())
+      }
+    })
+  }
 }
 
 /// A collection of stashed values that are local to a specific [`AsyncSequence`].
@@ -294,246 +278,211 @@ impl AsyncSequence {
 /// future *only*.
 #[derive(Copy, Clone)]
 pub struct Locals<'gc, 'a> {
-    roots: DynamicRootSet<'gc>,
-    // We add a bogus `'a` lifetime here to prevent `Locals` from being moved anywhere outside of
-    // the body of `AsyncSequence` methods.
-    //
-    // This makes any local handles *useless* unless you also have the matching `AsyncSequence`
-    // object, which panics when used outside of the future that should own it.
-    //
-    // This makes everything much harder to misuse.
-    _marker: PhantomData<&'a ()>,
+  roots: DynamicRootSet<'gc>,
+  // We add a bogus `'a` lifetime here to prevent `Locals` from being moved anywhere outside of
+  // the body of `AsyncSequence` methods.
+  //
+  // This makes any local handles *useless* unless you also have the matching `AsyncSequence`
+  // object, which panics when used outside of the future that should own it.
+  //
+  // This makes everything much harder to misuse.
+  _marker: PhantomData<&'a ()>,
 }
 
 impl<'gc, 'a> Locals<'gc, 'a> {
-    /// "Stash" a garbage collected value and return a `'static` handle that can be stored in the
-    /// parent sequence async block.
-    pub fn stash<S: Stashable<'gc>>(&self, mc: &Mutation<'gc>, s: S) -> S::Stashed {
-        s.stash(mc, self.roots)
-    }
+  /// "Stash" a garbage collected value and return a `'static` handle that can be stored in the
+  /// parent sequence async block.
+  pub fn stash<S: Stashable<'gc>>(&self, mc: &Mutation<'gc>, s: S) -> S::Stashed {
+    s.stash(mc, self.roots)
+  }
 
-    /// "Fetch" the real garbage collected value for a handle that has been returned from
-    /// [`Locals::stash`].
-    pub fn fetch<F: Fetchable>(&self, local: &F) -> F::Fetched<'gc> {
-        local.fetch(self.roots)
-    }
+  /// "Fetch" the real garbage collected value for a handle that has been returned from
+  /// [`Locals::stash`].
+  pub fn fetch<F: Fetchable>(&self, local: &F) -> F::Fetched<'gc> {
+    local.fetch(self.roots)
+  }
 }
 
 #[derive(Collect)]
 #[collect(no_drop)]
 struct SequenceImpl<'gc, F> {
-    #[collect(require_static)]
-    shared: Rc<SharedSlot>,
-    roots: DynamicRootSet<'gc>,
-    #[collect(require_static)]
-    fut: F,
+  #[collect(require_static)]
+  shared: Rc<SharedSlot>,
+  roots: DynamicRootSet<'gc>,
+  #[collect(require_static)]
+  fut: F,
 }
 
 impl<'gc, F> SequenceImpl<'gc, F>
 where
-    F: Future<Output = Result<SequenceReturn, StashedError>>,
+  F: Future<Output = Result<SequenceReturn, StashedError>>,
 {
-    fn poll_fut(
-        self: Pin<&mut Self>,
-        ctx: Context<'gc>,
-        exec: Execution<'gc, '_>,
-        mut stack: Stack<'gc, '_>,
-        error: Option<Error<'gc>>,
-    ) -> Result<SequencePoll<'gc>, Error<'gc>> {
-        // SAFETY: We do not move out of the returned reference.
-        let Self {
-            shared,
-            roots: locals,
-            fut,
-        } = unsafe { self.get_unchecked_mut() };
-        let locals = *locals;
+  fn poll_fut(
+    self: Pin<&mut Self>,
+    ctx: Context<'gc>,
+    exec: Execution<'gc, '_>,
+    mut stack: Stack<'gc, '_>,
+    error: Option<Error<'gc>>,
+  ) -> Result<SequencePoll<'gc>, Error<'gc>> {
+    // SAFETY: We do not move out of the returned reference.
+    let Self { shared, roots: locals, fut } = unsafe { self.get_unchecked_mut() };
+    let locals = *locals;
 
-        let mut next_op = None;
+    let mut next_op = None;
 
-        let res = shared.with(
-            &mut Shared {
-                roots: locals,
-                ctx,
-                exec,
-                stack: stack.reborrow(),
-                error,
-                next_op: &mut next_op,
-            },
-            || {
-                // SAFETY: pinning is structural for field `fut`. We do not move it, provide any access
-                // to it at all, and our drop impl is trivial.
-                unsafe {
-                    Pin::new_unchecked(fut).poll(&mut task::Context::from_waker(&noop_waker()))
-                }
-            },
-        );
+    let res = shared.with(
+      &mut Shared {
+        roots: locals,
+        ctx,
+        exec,
+        stack: stack.reborrow(),
+        error,
+        next_op: &mut next_op,
+      },
+      || {
+        // SAFETY: pinning is structural for field `fut`. We do not move it, provide any access
+        // to it at all, and our drop impl is trivial.
+        unsafe { Pin::new_unchecked(fut).poll(&mut task::Context::from_waker(&noop_waker())) }
+      },
+    );
 
+    match res {
+      Poll::Ready(res) => {
+        assert!(next_op.is_none(), "`AsyncSequence` async method not `await`ed");
         match res {
-            Poll::Ready(res) => {
-                assert!(
-                    next_op.is_none(),
-                    "`AsyncSequence` async method not `await`ed"
-                );
-                match res {
-                    Ok(SequenceReturn::Return) => Ok(SequencePoll::Return),
-                    Ok(SequenceReturn::Call(function)) => {
-                        Ok(SequencePoll::TailCall(function.fetch(locals)))
-                    }
-                    Ok(SequenceReturn::Yield(to_thread)) => {
-                        Ok(SequencePoll::TailYield(to_thread.map(|t| t.fetch(locals))))
-                    }
-                    Ok(SequenceReturn::Resume(thread)) => {
-                        Ok(SequencePoll::TailResume(thread.fetch(locals)))
-                    }
-                    Err(err) => Err(err.fetch(locals)),
-                }
-            }
-            Poll::Pending => Ok(
-                match next_op.expect("`await` of a future other than `AsyncSequence` methods") {
-                    SequenceOp::Pending => SequencePoll::Pending,
-                    SequenceOp::Call { function, bottom } => {
-                        SequencePoll::Call { function, bottom }
-                    }
-                    SequenceOp::Yield { to_thread, bottom } => {
-                        SequencePoll::Yield { to_thread, bottom }
-                    }
-                    SequenceOp::Resume { thread, bottom } => {
-                        SequencePoll::Resume { thread, bottom }
-                    }
-                },
-            ),
+          Ok(SequenceReturn::Return) => Ok(SequencePoll::Return),
+          Ok(SequenceReturn::Call(function)) => Ok(SequencePoll::TailCall(function.fetch(locals))),
+          Ok(SequenceReturn::Yield(to_thread)) => {
+            Ok(SequencePoll::TailYield(to_thread.map(|t| t.fetch(locals))))
+          },
+          Ok(SequenceReturn::Resume(thread)) => Ok(SequencePoll::TailResume(thread.fetch(locals))),
+          Err(err) => Err(err.fetch(locals)),
         }
+      },
+      Poll::Pending => {
+        Ok(match next_op.expect("`await` of a future other than `AsyncSequence` methods") {
+          SequenceOp::Pending => SequencePoll::Pending,
+          SequenceOp::Call { function, bottom } => SequencePoll::Call { function, bottom },
+          SequenceOp::Yield { to_thread, bottom } => SequencePoll::Yield { to_thread, bottom },
+          SequenceOp::Resume { thread, bottom } => SequencePoll::Resume { thread, bottom },
+        })
+      },
     }
+  }
 }
 
 impl<'gc, F> Sequence<'gc> for SequenceImpl<'gc, F>
 where
-    F: Future<Output = Result<SequenceReturn, StashedError>> + 'static,
+  F: Future<Output = Result<SequenceReturn, StashedError>> + 'static,
 {
-    fn poll(
-        self: Pin<&mut Self>,
-        ctx: Context<'gc>,
-        exec: Execution<'gc, '_>,
-        stack: Stack<'gc, '_>,
-    ) -> Result<SequencePoll<'gc>, Error<'gc>> {
-        self.poll_fut(ctx, exec, stack, None)
-    }
+  fn poll(
+    self: Pin<&mut Self>,
+    ctx: Context<'gc>,
+    exec: Execution<'gc, '_>,
+    stack: Stack<'gc, '_>,
+  ) -> Result<SequencePoll<'gc>, Error<'gc>> {
+    self.poll_fut(ctx, exec, stack, None)
+  }
 
-    fn error(
-        self: Pin<&mut Self>,
-        ctx: Context<'gc>,
-        exec: Execution<'gc, '_>,
-        error: Error<'gc>,
-        stack: Stack<'gc, '_>,
-    ) -> Result<SequencePoll<'gc>, Error<'gc>> {
-        self.poll_fut(ctx, exec, stack, Some(error))
-    }
+  fn error(
+    self: Pin<&mut Self>,
+    ctx: Context<'gc>,
+    exec: Execution<'gc, '_>,
+    error: Error<'gc>,
+    stack: Stack<'gc, '_>,
+  ) -> Result<SequencePoll<'gc>, Error<'gc>> {
+    self.poll_fut(ctx, exec, stack, Some(error))
+  }
 }
 
 enum SequenceOp<'gc> {
-    Pending,
-    Call {
-        function: Function<'gc>,
-        bottom: usize,
-    },
-    Yield {
-        to_thread: Option<Thread<'gc>>,
-        bottom: usize,
-    },
-    Resume {
-        thread: Thread<'gc>,
-        bottom: usize,
-    },
+  Pending,
+  Call { function: Function<'gc>, bottom: usize },
+  Yield { to_thread: Option<Thread<'gc>>, bottom: usize },
+  Resume { thread: Thread<'gc>, bottom: usize },
 }
 
 struct Shared<'gc, 'a> {
-    roots: DynamicRootSet<'gc>,
-    ctx: Context<'gc>,
-    exec: Execution<'gc, 'a>,
-    stack: Stack<'gc, 'a>,
-    error: Option<Error<'gc>>,
-    next_op: &'a mut Option<SequenceOp<'gc>>,
+  roots: DynamicRootSet<'gc>,
+  ctx: Context<'gc>,
+  exec: Execution<'gc, 'a>,
+  stack: Stack<'gc, 'a>,
+  error: Option<Error<'gc>>,
+  next_op: &'a mut Option<SequenceOp<'gc>>,
 }
 
 impl<'gc, 'a> Shared<'gc, 'a> {
-    fn set_next_op(&mut self, op: SequenceOp<'gc>) {
-        assert!(
-            self.next_op.is_none(),
-            "`AsyncSequence` async method not `await`ed"
-        );
-        *self.next_op = Some(op);
-    }
+  fn set_next_op(&mut self, op: SequenceOp<'gc>) {
+    assert!(self.next_op.is_none(), "`AsyncSequence` async method not `await`ed");
+    *self.next_op = Some(op);
+  }
 }
 
 struct SharedSlot(Cell<*mut Shared<'static, 'static>>);
 
 impl SharedSlot {
-    fn new() -> Self {
-        Self(Cell::new(ptr::null_mut()))
+  fn new() -> Self {
+    Self(Cell::new(ptr::null_mut()))
+  }
+
+  fn with<'gc, 'a, R>(&self, shared: &mut Shared<'gc, 'a>, f: impl FnOnce() -> R) -> R {
+    // SAFETY: We are erasing the lifetimes of the `Shared` pointer.
+    //
+    // We know this is sound because the only way we *access* the `Shared` pointer is through
+    // `SharedSlot::visit`, which takes a callback which must work for *any* lifetimes 'gc and
+    // 'a. In addition, We know the real lifetimes of `Shared` are valid for the body of this
+    // function, and this function is the only thing that sets the inner pointer and it is unset
+    // before the function exits using drop guards.
+    unsafe {
+      self.0.set(mem::transmute::<*mut Shared<'_, '_>, *mut Shared<'static, 'static>>(shared));
     }
 
-    fn with<'gc, 'a, R>(&self, shared: &mut Shared<'gc, 'a>, f: impl FnOnce() -> R) -> R {
-        // SAFETY: We are erasing the lifetimes of the `Shared` pointer.
-        //
-        // We know this is sound because the only way we *access* the `Shared` pointer is through
-        // `SharedSlot::visit`, which takes a callback which must work for *any* lifetimes 'gc and
-        // 'a. In addition, We know the real lifetimes of `Shared` are valid for the body of this
-        // function, and this function is the only thing that sets the inner pointer and it is unset
-        // before the function exits using drop guards.
-        unsafe {
-            self.0.set(mem::transmute::<
-                *mut Shared<'_, '_>,
-                *mut Shared<'static, 'static>,
-            >(shared));
-        }
+    struct Guard<'a>(&'a SharedSlot);
 
-        struct Guard<'a>(&'a SharedSlot);
-
-        impl<'a> Drop for Guard<'a> {
-            fn drop(&mut self) {
-                self.0.0.set(ptr::null_mut());
-            }
-        }
-
-        let _guard = Guard(self);
-
-        f()
+    impl<'a> Drop for Guard<'a> {
+      fn drop(&mut self) {
+        self.0.0.set(ptr::null_mut());
+      }
     }
 
-    fn visit<R>(&self, f: impl for<'gc, 'a> FnOnce(&'a mut Shared<'gc, 'a>) -> R) -> R {
-        // SAFETY: This function must work for any lifetimes 'gc and 'a, so this is sound as
-        // long as the call occurs within the callback given to `SharedSlot::with` (and this is
-        // guarded by setting the ptr to null outside of `SharedSlot::with`). See the safety note
-        // in `SharedSlot::with`.
-        unsafe {
-            let shared =
-                mem::transmute::<*mut Shared<'static, 'static>, *mut Shared<'_, '_>>(self.0.get());
-            assert!(!shared.is_null(), "AsyncSequence SHARED value unset");
-            f(&mut *shared)
-        }
+    let _guard = Guard(self);
+
+    f()
+  }
+
+  fn visit<R>(&self, f: impl for<'gc, 'a> FnOnce(&'a mut Shared<'gc, 'a>) -> R) -> R {
+    // SAFETY: This function must work for any lifetimes 'gc and 'a, so this is sound as
+    // long as the call occurs within the callback given to `SharedSlot::with` (and this is
+    // guarded by setting the ptr to null outside of `SharedSlot::with`). See the safety note
+    // in `SharedSlot::with`.
+    unsafe {
+      let shared =
+        mem::transmute::<*mut Shared<'static, 'static>, *mut Shared<'_, '_>>(self.0.get());
+      assert!(!shared.is_null(), "AsyncSequence SHARED value unset");
+      f(&mut *shared)
     }
+  }
 }
 
 fn noop_waker() -> Waker {
-    const NOOP_RAW_WAKER: RawWaker = {
-        const VTABLE: RawWakerVTable =
-            RawWakerVTable::new(|_| NOOP_RAW_WAKER, |_| {}, |_| {}, |_| {});
-        RawWaker::new(ptr::null(), &VTABLE)
-    };
+  const NOOP_RAW_WAKER: RawWaker = {
+    const VTABLE: RawWakerVTable = RawWakerVTable::new(|_| NOOP_RAW_WAKER, |_| {}, |_| {}, |_| {});
+    RawWaker::new(ptr::null(), &VTABLE)
+  };
 
-    // SAFETY: NOOP_RAW_WAKER VTable is trivial.
-    unsafe { Waker::from_raw(NOOP_RAW_WAKER) }
+  // SAFETY: NOOP_RAW_WAKER VTable is trivial.
+  unsafe { Waker::from_raw(NOOP_RAW_WAKER) }
 }
 
 async fn wait_once() {
-    let mut done = false;
-    poll_fn(move |_| {
-        if done {
-            Poll::Ready(())
-        } else {
-            done = true;
-            Poll::Pending
-        }
-    })
-    .await;
+  let mut done = false;
+  poll_fn(move |_| {
+    if done {
+      Poll::Ready(())
+    } else {
+      done = true;
+      Poll::Pending
+    }
+  })
+  .await;
 }
