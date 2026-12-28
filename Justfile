@@ -4,10 +4,10 @@ default:
     @just --list
 
 fmt:
-    cargo fmt --all
+    cargo +nightly fmt --all
 
 fmt-check:
-    cargo fmt --all -- --check
+    cargo +nightly fmt --all -- --check
 
 build:
     cargo build --all-targets --all-features
@@ -24,21 +24,19 @@ test-all:
 test-target target:
     cargo test --test {{ target }}
 
-test-one target test:
-    cargo test --test {{ target }} {{ test }}
-
 lint:
     cargo clippy --all-targets --all-features -- -D warnings
 
 lint-all:
     cargo clippy --workspace --all-targets --all-features -- -D warnings
 
-prlua:
-    ./tests/test-prlua.sh
-
 repl:
     cargo run --example interpreter -- --repl
 
-check: fmt-check build test
+check:
+    cargo check --all-targets --all-features
 
-ci: fmt-check build-all lint-all test-all
+check-all:
+    cargo check --workspace --all-targets --all-features
+
+ci: fmt-check check-all lint-all build-all test-all
