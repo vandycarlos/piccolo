@@ -1,9 +1,9 @@
 use std::{error::Error as StdError, fs::File, io::Read};
 
-use clap::{crate_description, crate_name, crate_version, Arg, Command};
+use clap::{Arg, Command, crate_description, crate_name, crate_version};
 
 use piccolo::{
-    compiler::{self, interning::BasicInterner, string_utils::debug_utf8_lossy, CompiledPrototype},
+    compiler::{self, CompiledPrototype, interning::BasicInterner, string_utils::debug_utf8_lossy},
     io,
 };
 
@@ -34,11 +34,10 @@ fn print_function<S: AsRef<[u8]>>(function: &CompiledPrototype<S>, depth: usize)
         for (i, c) in function.opcodes.iter().enumerate() {
             if let Some(&(opcode_index, line_number)) =
                 function.opcode_line_numbers.get(line_number_ind + 1)
+                && i >= opcode_index
             {
-                if i >= opcode_index {
-                    line_number_ind += 1;
-                    println!("{indent}<line {}>", line_number);
-                }
+                line_number_ind += 1;
+                println!("{indent}<line {}>", line_number);
             }
             println!("{indent}{}: {:?}", i, c);
         }

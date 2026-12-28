@@ -1,6 +1,7 @@
 #![allow(
     clippy::blocks_in_conditions,
     clippy::clone_on_copy,
+    clippy::collapsible_if,
     clippy::derivable_impls,
     clippy::get_first,
     clippy::implicit_saturating_sub,
@@ -58,7 +59,7 @@ pub mod userdata;
 pub mod value;
 
 pub use self::{
-    async_callback::{async_sequence, SequenceReturn},
+    async_callback::{SequenceReturn, async_sequence},
     callback::{BoxSequence, Callback, CallbackFn, CallbackReturn, Sequence, SequencePoll},
     closure::{Closure, CompilerError, FunctionPrototype},
     constant::Constant,

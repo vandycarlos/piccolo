@@ -10,7 +10,7 @@ default-members = [
 
 [workspace.package]
 version = "0.3.3"
-edition = "2021"
+edition = "2024"
 authors = ["kyren <catherine@kyju.org>"]
 license = "MIT"
 repository = "https://github.com/kyren/piccolo"
