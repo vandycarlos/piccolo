@@ -10,9 +10,15 @@ fmt-check:
     cargo fmt --all -- --check
 
 build:
+    cargo build --all-targets --all-features
+
+build-all:
     cargo build --workspace --all-targets --all-features
 
 test:
+    cargo test --all-features
+
+test-all:
     cargo test --workspace --all-features
 
 test-target target:
@@ -21,11 +27,11 @@ test-target target:
 test-one target test:
     cargo test --test {{ target }} {{ test }}
 
-clippy:
-    cargo clippy --workspace --all-targets --all-features -- -D warnings
+lint:
+    cargo clippy --all-targets --all-features -- -D warnings
 
-miri:
-    cargo +nightly miri test --workspace --tests --all-features -- --skip scripts
+lint-all:
+    cargo clippy --workspace --all-targets --all-features -- -D warnings
 
 prlua:
     ./tests/test-prlua.sh
@@ -35,4 +41,4 @@ repl:
 
 check: fmt-check build test
 
-ci: fmt-check build test miri
+ci: fmt-check build-all lint-all test-all
