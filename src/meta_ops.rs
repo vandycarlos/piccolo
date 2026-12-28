@@ -769,13 +769,7 @@ pub fn concat_many<'gc>(
 ) -> Result<ConcatMetaResult<'gc>, MetaOperatorError> {
   // Fast path scope; never loops, returns if successful, otherwise
   // breaks to fall back to the slow impl.
-  loop {
-    // Since we have to make two passes to check for complex types,
-    // estimate the length in the first pass.
-    let Some(len) = estimate_concatenated_len(values)? else {
-      break;
-    };
-
+  while let Some(len) = estimate_concatenated_len(values)? {
     let mut bytes = Vec::with_capacity(len);
     for value in values {
       match value {
@@ -819,12 +813,8 @@ pub fn concat_separated<'gc>(
 
   // Fast path scope; never loops, returns if successful, otherwise
   // breaks to fall back to the slow impl.
-  loop {
-    let sep_str = match separator.into_string(ctx) {
-      Some(s) => s,
-      None => break,
-    };
-
+  while let Some(s) = separator.into_string(ctx) {
+    let sep_str = s;
     // Since we have to make two passes to check for complex types,
     // estimate the length in the first pass.
     let Some(len) = estimate_concatenated_len(values)? else {
@@ -849,7 +839,7 @@ pub fn concat_separated<'gc>(
         _ => unreachable!(),
       }
 
-      while let Some(val) = iter.next() {
+      for val in iter.by_ref() {
         bytes.extend(&*sep_str);
         match val {
           Value::Integer(i) => write!(&mut bytes, "{}", i).unwrap(),

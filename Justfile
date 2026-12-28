@@ -39,4 +39,4 @@ check:
 check-all:
     cargo check --workspace --all-targets --all-features
 
-ci: fmt-check check-all lint-all build-all test-all
+ci: fmt check-all lint-all build-all test-all

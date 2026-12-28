@@ -25,11 +25,7 @@
   clippy::redundant_closure,
   clippy::type_complexity,
   clippy::unnecessary_lazy_evaluations,
-  clippy::useless_conversion,
-  clippy::useless_format,
-  clippy::while_let_loop,
-  clippy::while_let_on_iterator,
-  deprecated
+  clippy::useless_conversion
 )]
 
 pub mod any;

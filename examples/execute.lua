@@ -5,3 +5,7 @@ function foo (msg)
 end
 
 bar = 2 + 3
+
+print(bar)
+
+print(foo('hello'))

@@ -58,7 +58,7 @@ pub enum ThreadMode {
 #[error("bad thread mode: {found:?}{}", if let Some(expected) = *.expected {
         format!(", expected {:?}", expected)
     } else {
-        format!("")
+        std::string::String::new()
     })]
 pub struct BadThreadMode {
   pub found: ThreadMode,
