@@ -1,31 +1,28 @@
 [workspace]
-resolver = "2"
-members = [
-    "util",
-]
-default-members = [
-    ".",
-    "util",
-]
+resolver = "3"
+members = ["util"]
+default-members = [".", "util"]
 
 [workspace.package]
 version = "0.3.3"
 edition = "2024"
-authors = ["kyren <catherine@kyju.org>"]
+authors = ["Vandy Carlos <vandycarlos@gmall.com>", "kyren <catherine@kyju.org>"]
 license = "MIT"
-repository = "https://github.com/kyren/piccolo"
+repository = "https://github.com/vandycarlos/piccolo"
 
 [workspace.dependencies]
 ahash = "0.8.17"
 allocator-api2 = "0.2"
 anyhow = "1.0.105"
-gc-arena = { git = "https://github.com/kyren/gc-arena", rev = "5a7534b883b703f23cfb8c3cfdf033460aa77ea9", features = ["allocator-api2", "hashbrown"] }
 hashbrown = { version = "0.14", features = ["raw"] }
 rand = { version = "0.8", features = ["small_rng"] }
 serde = "1.0.230"
-thiserror = "1.0"
-
+thiserror = "2.0"
 piccolo = { path = "./", version = "0.3.3" }
+gc-arena = { git = "https://github.com/kyren/gc-arena", rev = "5a7534b883b703f23cfb8c3cfdf033460aa77ea9", features = [
+    "allocator-api2",
+    "hashbrown"
+] }
 
 [package]
 name = "piccolo"
