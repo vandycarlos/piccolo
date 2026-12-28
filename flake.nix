@@ -20,11 +20,13 @@
           ];
         };
       in {
-        devShells.default = with pkgs; mkShell {
+        devShells.default = pkgs.mkShell {
           packages = [
             rust
-            cargo-edit
-            lua5_4
+            pkgs.just
+            pkgs.just-lsp
+            pkgs.cargo-edit
+            pkgs.lua5_4
           ];
         };
       }
