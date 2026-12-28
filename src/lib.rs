@@ -1,3 +1,36 @@
+#![allow(
+    clippy::blocks_in_conditions,
+    clippy::clone_on_copy,
+    clippy::derivable_impls,
+    clippy::get_first,
+    clippy::implicit_saturating_sub,
+    clippy::len_zero,
+    clippy::len_without_is_empty,
+    clippy::let_and_return,
+    clippy::legacy_numeric_constants,
+    clippy::manual_map,
+    clippy::manual_range_contains,
+    clippy::match_like_matches_macro,
+    clippy::module_inception,
+    clippy::needless_arbitrary_self_type,
+    clippy::never_loop,
+    clippy::needless_bool,
+    clippy::needless_borrow,
+    clippy::needless_late_init,
+    clippy::needless_lifetimes,
+    clippy::needless_range_loop,
+    clippy::neg_cmp_op_on_partial_ord,
+    clippy::ptr_offset_with_cast,
+    clippy::redundant_closure,
+    clippy::type_complexity,
+    clippy::unnecessary_lazy_evaluations,
+    clippy::useless_conversion,
+    clippy::useless_format,
+    clippy::while_let_loop,
+    clippy::while_let_on_iterator,
+    deprecated
+)]
+
 pub mod any;
 pub mod async_callback;
 pub mod callback;

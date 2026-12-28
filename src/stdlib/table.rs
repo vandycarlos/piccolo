@@ -282,7 +282,7 @@ fn table_remove_impl<'gc>(
                     index_set_helper(&mut seq, &table, i, value, 1).await?;
 
                     seq.enter(|_, _, mut exec, _| {
-                        exec.fuel().consume(FUEL_PER_SHIFTED_ITEM as i32);
+                        exec.fuel().consume(FUEL_PER_SHIFTED_ITEM);
                     });
                 }
 
@@ -431,7 +431,7 @@ fn table_insert_impl<'gc>(
                     index_set_helper(&mut seq, &table, i, value, 0).await?;
 
                     seq.enter(|_, _, mut exec, _| {
-                        exec.fuel().consume(FUEL_PER_SHIFTED_ITEM as i32);
+                        exec.fuel().consume(FUEL_PER_SHIFTED_ITEM);
                     });
                 }
             }
